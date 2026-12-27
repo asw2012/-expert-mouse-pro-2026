@@ -168,11 +168,14 @@ internal sealed class MappingForm : Form
         };
         FormClosing += SaveAndClose;
         AppTheme.Apply(this, save);
-        tray.Icon = Icon;
+        // Use the small ICO frame so the shell doesn't have to shrink the window icon.
+        var trayIcon = showTray ? AppBranding.CreateIcon(SystemInformation.SmallIconSize.Width) : null;
+        tray.Icon = trayIcon;
         tray.Visible = showTray;
         Disposed += (_, _) =>
         {
             tray.Dispose();
+            trayIcon?.Dispose();
             timer.Dispose();
             logo.Image?.Dispose();
             menu.Dispose();
@@ -367,9 +370,9 @@ internal sealed class MappingForm : Form
         Hide();
         controller?.SetEditing(false);
         if (controller is null)
-            tray.ShowBalloonTip(5000, AppBranding.AppName, "Remapping is off. Double-click the blue M for details.", ToolTipIcon.Warning);
+            tray.ShowBalloonTip(5000, AppBranding.AppName, "Remapping is off. Double-click the M26 icon for details.", ToolTipIcon.Warning);
         else
-            tray.ShowBalloonTip(2500, AppBranding.AppName, "Double-click the blue M to edit mappings.", ToolTipIcon.Info);
+            tray.ShowBalloonTip(2500, AppBranding.AppName, "Double-click the M26 icon to edit mappings.", ToolTipIcon.Info);
     }
     private void ShowSettings()
     {

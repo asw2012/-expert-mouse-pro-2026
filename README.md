@@ -1,6 +1,6 @@
 # Expert Mouse Pro 2026
 
-[Download the Windows 11 x64 installer (v0.1.2)](https://github.com/asw2012/-expert-mouse-pro-2026/releases/download/v0.1.2/ExpertMousePro2026-Setup-0.1.2-win-x64.exe) · [Release notes and checksums](https://github.com/asw2012/-expert-mouse-pro-2026/releases/tag/v0.1.2)
+[Download the Windows 11 x64 installer (v0.1.3)](https://github.com/asw2012/-expert-mouse-pro-2026/releases/download/v0.1.3/ExpertMousePro2026-Setup-0.1.3-win-x64.exe) · [Release notes and checksums](https://github.com/asw2012/-expert-mouse-pro-2026/releases/tag/v0.1.3)
 
 A community Windows 11 tray remapper for the **Kensington Expert Mouse Pro**
 with four main buttons, a wheel click, and six DirectLaunch buttons.
@@ -65,7 +65,7 @@ does not remove those warnings. Release assets include `SHA256SUMS.txt`.
 
 ## Features
 
-- Blue **M** tray, window, and executable icons.
+- A blue **M** above a yellow **26** identifies the app in the tray, windows, and installer.
 - Dark theme with Segoe UI Variable fonts (standard Segoe UI fallback on
   systems without the variable fonts).
 - Assignments for all **13 controls**: four main buttons, wheel click, two
@@ -103,7 +103,7 @@ implemented.
 
 ## Tray, settings, and startup
 
-Double-click the blue **M** tray icon to edit assignments. Windows may put it
+Double-click the **M26** tray icon to edit assignments. Windows may put it
 in the tray overflow under the up-arrow.
 
 **Mapping pauses while the settings window is visible.** Save your changes,
@@ -179,7 +179,7 @@ Expect one `Mouse DOWN Right` and one `Mouse UP Right` per press. The list
 displays events without opening a context menu. A `Hook` line showing
 `XButton1` with `suppressed=True` means the original Back event was blocked.
 If you see `Mouse DOWN XButton1`, Windows delivered the original Back button.
-Check the pointer safety message above the list and hover over the blue **M**
+Check the pointer safety message above the list and hover over the **M26** icon
 for the current remapping status. If the tray reports **DirectLaunch only**,
 main buttons and the wheel are passing through. If it reports all mappings
 active and Back still comes through, use **Reconnect trackball** in the tray

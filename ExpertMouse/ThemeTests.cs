@@ -32,9 +32,23 @@ internal static class ThemeTests
             var offset = BitConverter.ToInt32(bytes, entry + 12);
             Check(offset >= 6 + AppBranding.IconSizes.Length * 16 && length > 0 && offset + length <= bytes.Length,
                 "ICO frame data is in bounds");
+            using var png = new MemoryStream(bytes, offset, length);
+            using var frame = new Bitmap(png);
+            var size = AppBranding.IconSizes[i];
+            Check(frame.Width == size && frame.Height == size && frame.GetPixel(0, 0).A == 0,
+                $"transparent {size}px icon frame");
+            var m = InkBounds(frame, p => p.B > p.G && p.G > p.R);
+            var digits = InkBounds(frame, p => p.R > 200 && p.G > 150 && p.B < 90);
+            // At 20px the M spans x=2.5 to 17.5, so both half-covered edge pixels can count.
+            Check(Math.Abs(m.Left - size / 8f) <= 0.5f && Math.Abs(m.Right - size * 7 / 8f) <= 0.5f &&
+                digits.Height > 0 &&
+                Math.Abs(digits.Left - m.Left) <= 1 && Math.Abs(digits.Right - m.Right) <= 1,
+                $"yellow 26 spans the blue M at {size}px");
+            Check(Math.Abs(m.Left + m.Right - size) <= 1 && Math.Abs(m.Top + digits.Bottom - size) <= 1 &&
+                Math.Abs(digits.Top - m.Bottom) <= 1, $"centered M26 with a hairline gap at {size}px");
         }
         using var icon = AppBranding.CreateIcon(32);
-        Check(icon.Size == new Size(32, 32), "Windows can load the blue M icon");
+        Check(icon.Size == new Size(32, 32), "Windows can load the M26 icon");
         Check(Contrast(AppTheme.Text, AppTheme.Surface) >= 7, "primary text contrast at least 7:1");
         Check(Contrast(AppTheme.Muted, AppTheme.Background) >= 4.5, "secondary text contrast at least 4.5:1");
         Check(Contrast(AppTheme.Accent, AppTheme.Background) >= 4.5, "accent text contrast at least 4.5:1");
@@ -55,6 +69,20 @@ internal static class ThemeTests
         }
         return count;
     }
+    private static Rectangle InkBounds(Bitmap image, Func<Color, bool> matches)
+    {
+        var bounds = Rectangle.Empty;
+        for (var y = 0; y < image.Height; y++)
+            for (var x = 0; x < image.Width; x++)
+            {
+                var pixel = image.GetPixel(x, y);
+                if (pixel.A < 128 || !matches(pixel)) continue;
+                var point = new Rectangle(x, y, 1, 1);
+                bounds = bounds.IsEmpty ? point : Rectangle.Union(bounds, point);
+            }
+        return bounds;
+    }
+
     private static IEnumerable<Control> Descendants(Control parent)
     {
         foreach (Control child in parent.Controls)

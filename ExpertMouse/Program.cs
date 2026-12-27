@@ -33,7 +33,7 @@ internal static class Program
                     throw new InvalidOperationException("Icon output path must be absolute.");
                 Directory.CreateDirectory(Path.GetDirectoryName(args[1])!);
                 File.WriteAllBytes(args[1], AppBranding.IconBytes());
-                Console.WriteLine("Generated multi-resolution blue M application icon.");
+                Console.WriteLine("Generated multi-resolution M26 application icon.");
                 return 0;
             }
             if (args.Length is 2 or 3 && args[0] == "--theme-preview")
