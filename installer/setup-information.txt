@@ -21,7 +21,11 @@ If Windows rejects the driver, do not disable Windows security protections.
 Exit X-Mouse Button Control while using this remapper. You do not need to
 uninstall it.
 
-Main-button and wheel remapping pauses if another mouse/touchpad is present.
+With another pointer present, main buttons and the wheel normally pass through.
+If Windows lists only the 11-button trackball and an unnamed two-button pointer
+in a local session, both upper buttons support right-clicks and app launches.
+App launches work over the desktop and regular windows. On the taskbar only
+upper-button right-clicks are remapped.
 The app deliberately pauses mappings while its settings window is visible.
 
 Uninstall removes this app and its installation-specific startup entries.

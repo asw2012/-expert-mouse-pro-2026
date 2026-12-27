@@ -8,6 +8,7 @@ namespace ExpertMouse;
 internal sealed class MappingForm : Form
 {
     internal const string WindowTitle = AppBranding.AppName;
+    private const string EnableHint = "Remapping is off. Click Enable remapping (administrator) and approve the Windows prompt.";
     private readonly DataGridView grid = new()
     {
         Dock = DockStyle.Fill, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
@@ -81,9 +82,10 @@ internal sealed class MappingForm : Form
         header.Controls.Add(new Label
         {
             AutoSize = true, Padding = new Padding(8), MaximumSize = new Size(1080, 0), Tag = "muted",
-            Text = "Assign shortcuts, mouse actions, or applications to your buttons. Save, then hide to the tray to activate.\r\n" +
+            Text = (elevated ? "Save your assignments, then hide to the tray to activate them." :
+                "You can edit and save assignments here. Remapping requires administrator access.") + "\r\n" +
                 "Shortcuts: Ctrl+C, Ctrl+Shift+Esc, Win+E, F13. PassThrough keeps the original action; Disabled suppresses it.\r\n" +
-                "Keep X-Mouse stopped. Main-button and wheel mappings pause when another pointer is connected."
+                "Keep X-Mouse stopped. A second pointer can limit mappings. Check the status below."
         });
         header.Controls.Add(status);
         header.Controls.Add(activity);
@@ -142,11 +144,11 @@ internal sealed class MappingForm : Form
         save.Click += async (_, _) => await SaveMappings();
         browse.Click += (_, _) => BrowseApplication();
         reset.Click += (_, _) => Populate(Mappings.Defaults());
-        hide.Click += (_, _) => HideToTray();
+        hide.Click += async (_, _) => await HideOrTest(openTest: false);
         enable.Click += (_, _) => Elevate();
         restart.Click += async (_, _) => await RestartCapture();
         viewLog.Click += (_, _) => OpenLog();
-        test.Click += (_, _) => OpenTest();
+        test.Click += async (_, _) => await HideOrTest(openTest: true);
         log.TextChanged += (_, _) => UpdateLogScrollBar();
         log.SizeChanged += (_, _) => UpdateLogScrollBar();
         VisibleChanged += (_, _) => controller?.SetEditing(Visible);
@@ -196,8 +198,12 @@ internal sealed class MappingForm : Form
         restart.Enabled = elevated;
         if (elevated && !badSettings)
             await StartController();
-        else
-            status.Text = badSettings ? "Settings error - remapping is OFF." : "Click Enable remapping, then approve Windows administrator access.";
+        if (controller is null)
+        {
+            status.Text = badSettings ? "Settings error - remapping is OFF." :
+                !elevated ? EnableHint : "Remapping failed to start. Check the log.";
+            tray.Text = AppBranding.AppName + " - " + status.Text;
+        }
         try
         {
             taskEnabled = await StartupTask.IsEnabled();
@@ -263,30 +269,43 @@ internal sealed class MappingForm : Form
         populating = false;
     }
 
+    internal AppSettings ReadMappings()
+    {
+        if (!grid.EndEdit())
+            throw new InvalidOperationException("The current mapping value could not be committed.");
+        var bindings = new List<Binding>();
+        foreach (DataGridViewRow row in grid.Rows)
+        {
+            if (row.Tag is not ControlId control ||
+                !Enum.TryParse<MappingAction>(Convert.ToString(row.Cells[1].Value), out var action))
+                throw new InvalidOperationException("An assignment row is invalid.");
+            bindings.Add(new(control, action, Convert.ToString(row.Cells[2].Value)?.Trim() ?? ""));
+        }
+        return new AppSettings(1, bindings);
+    }
+
+    internal static bool SameMappings(AppSettings saved, AppSettings displayed) =>
+        saved.Bindings.OrderBy(b => b.Control).SequenceEqual(displayed.Bindings.OrderBy(b => b.Control));
+
+    private async Task SaveBindings(AppSettings candidate)
+    {
+        SettingsStore.Save(candidate);
+        controller?.Apply(candidate);
+        settings = candidate;
+        badSettings = false;
+        if (controller is null && elevated)
+            await StartController();
+        Log("Mappings saved. " + (!elevated ? EnableHint :
+            controller is null ? "Remapping failed to start. Check the log." :
+            "Hide this window to the tray to activate them."));
+    }
+
     private async Task SaveMappings()
     {
         save.Enabled = false;
         try
         {
-            if (!grid.EndEdit())
-                throw new InvalidOperationException("The current mapping value could not be committed.");
-            var bindings = new List<Binding>();
-            foreach (DataGridViewRow row in grid.Rows)
-            {
-                if (row.Tag is not ControlId control ||
-                    !Enum.TryParse<MappingAction>(Convert.ToString(row.Cells[1].Value), out var action))
-                    throw new InvalidOperationException("An assignment row is invalid.");
-                bindings.Add(new(control, action, Convert.ToString(row.Cells[2].Value)?.Trim() ?? ""));
-            }
-            var candidate = new AppSettings(1, bindings);
-            SettingsStore.Save(candidate);
-            settings = candidate;
-            badSettings = false;
-            if (controller is not null)
-                controller.Apply(settings);
-            else if (elevated)
-                await StartController();
-            Log("Mappings saved. Hide this window to the tray to activate them.");
+            await SaveBindings(ReadMappings());
             if (taskKnown && startup.Checked != taskEnabled)
             {
                 if (startup.Checked && MessageBox.Show(this,
@@ -347,7 +366,10 @@ internal sealed class MappingForm : Form
     {
         Hide();
         controller?.SetEditing(false);
-        tray.ShowBalloonTip(2500, AppBranding.AppName, "Double-click the blue M to edit mappings.", ToolTipIcon.Info);
+        if (controller is null)
+            tray.ShowBalloonTip(5000, AppBranding.AppName, "Remapping is off. Double-click the blue M for details.", ToolTipIcon.Warning);
+        else
+            tray.ShowBalloonTip(2500, AppBranding.AppName, "Double-click the blue M to edit mappings.", ToolTipIcon.Info);
     }
     private void ShowSettings()
     {
@@ -373,7 +395,7 @@ internal sealed class MappingForm : Form
         {
             await controller.Tick();
             status.Text = controller.State;
-            tray.Text = AppBranding.AppName + " - " + (controller.Active ? "active" : "paused");
+            tray.Text = AppBranding.AppName + " - " + controller.State;
         }
         finally { ticking = false; }
     }
@@ -435,18 +457,43 @@ internal sealed class MappingForm : Form
         exiting = true;
         Close();
     }
-    private void OpenTest()
+    private async Task HideOrTest(bool openTest)
     {
+        if (!save.Enabled)
+            return;
+        save.Enabled = false;
         try
         {
-            var start = new ProcessStartInfo(Environment.ProcessPath
-                ?? throw new InvalidOperationException("Cannot locate the test executable.")) { UseShellExecute = true };
-            start.ArgumentList.Add("--input-test");
-            using var process = Process.Start(start)
-                ?? throw new InvalidOperationException("Windows did not open the test window.");
+            // The separate test process observes clicks. Only this controller applies bindings.
+            var displayed = ReadMappings();
+            if (!SameMappings(settings, displayed))
+            {
+                if (MessageBox.Show(this,
+                    "The displayed assignments have unsaved changes. Save them before continuing?",
+                    "Save mappings", MessageBoxButtons.OKCancel, MessageBoxIcon.Question,
+                    MessageBoxDefaultButton.Button2) != DialogResult.OK)
+                    return;
+                await SaveBindings(displayed);
+            }
+            if (openTest)
+            {
+                var start = new ProcessStartInfo(Environment.ProcessPath
+                    ?? throw new InvalidOperationException("Cannot locate the test executable.")) { UseShellExecute = true };
+                start.ArgumentList.Add("--input-test");
+                using var process = Process.Start(start)
+                    ?? throw new InvalidOperationException("Windows did not open the test window.");
+            }
             HideToTray();
         }
-        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException) { ShowError(ex.Message); }
+        catch (Exception ex) when (ex is InvalidOperationException or AggregateException or IOException or
+                                   UnauthorizedAccessException or Win32Exception)
+        {
+            ShowError(ex.Message);
+        }
+        finally
+        {
+            save.Enabled = true;
+        }
     }
     private async void SaveAndClose(object? sender, FormClosingEventArgs e)
     {

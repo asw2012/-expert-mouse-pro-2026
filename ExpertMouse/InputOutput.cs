@@ -5,6 +5,8 @@ using System.Text;
 
 namespace ExpertMouse;
 
+internal enum MouseArea { Normal, Taskbar, Protected }
+
 internal interface IInputOutput
 {
     bool IsKeyDown(ushort key);
@@ -68,7 +70,7 @@ internal static class InputNative
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool SetForegroundWindow(nint window);
     [DllImport("user32.dll")]
-    private static extern nint WindowFromPoint(Point point);
+    internal static extern nint WindowFromPoint(Point point);
     [DllImport("user32.dll")]
     private static extern nint GetAncestor(nint window, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -85,19 +87,24 @@ internal static class InputNative
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Windows rejected a mapped input event.");
     }
 
-    internal static bool IsTaskbarOrApp(int x, int y)
+    internal static MouseArea ClassifyWindow(bool ownWindow, string rootClass) =>
+        ownWindow ? MouseArea.Protected : rootClass switch
+        {
+            "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" => MouseArea.Taskbar,
+            "NotifyIconOverflowWindow" or "TopLevelWindowForOverflowXamlIsland" => MouseArea.Protected,
+            _ => MouseArea.Normal
+        };
+
+    internal static MouseArea AreaAt(int x, int y)
     {
         var window = WindowFromPoint(new Point(x, y));
         if (window == 0)
-            return false;
+            return MouseArea.Normal;
         GetWindowThreadProcessId(window, out var process);
-        if (process == Environment.ProcessId)
-            return true;
         var root = GetAncestor(window, 2);
         var name = new StringBuilder(128);
         GetClassNameW(root, name, name.Capacity);
-        return name.ToString() is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "NotifyIconOverflowWindow"
-            or "TopLevelWindowForOverflowXamlIsland";
+        return ClassifyWindow(process == Environment.ProcessId, name.ToString());
     }
     internal static Input KeyEvent(ushort key, bool down)
     {
@@ -249,17 +256,22 @@ internal sealed class MappingEngine
         if (errors.Count != 0)
             throw new AggregateException("Mapped shortcut could not be completed; output release will be retried.", errors);
     }
-    internal void ReleaseAll(bool primaryOnly = false)
+    internal void ReleaseAll() => Release(null);
+    internal void ReleaseBlocked(PointerPolicy pointers) => Release(pointers);
+
+    private void Release(PointerPolicy? pointers)
     {
         lock (sync)
         {
             var errors = new List<Exception>();
-            foreach (var control in held.Keys.Where(c => !primaryOnly || !Mappings.IsDirect(c)).ToArray())
+            foreach (var control in held.Keys.ToArray())
             {
+                if (pointers is { } policy && (Mappings.IsDirect(control) || policy.Allows(bindings[control])))
+                    continue;
                 try { Up(control); }
                 catch (Win32Exception ex) { errors.Add(ex); }
             }
-            if (!primaryOnly)
+            if (pointers is null)
                 foreach (var key in outstandingKeys.ToArray())
                 {
                     try { output.Key(key, false); outstandingKeys.Remove(key); }

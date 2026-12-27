@@ -28,7 +28,10 @@ if you only want to install and use the app.
 5. Open **Expert Mouse Pro 2026** from the Start menu.
 6. Exit X-Mouse Button Control while this app is running. You can keep X-Mouse
    installed as a fallback.
-7. Assign actions, click **Save mappings**, then **Hide to tray**.
+7. If **Enable remapping (administrator)** appears, click it and approve the
+   Windows prompt. Saving assignments in the unelevated editor alone leaves
+   remapping off.
+8. Assign actions, click **Save mappings**, then **Hide to tray**.
 
 The app's .NET Desktop runtime is included in the installer. End users do not
 need a .NET SDK or a separate .NET runtime installation.
@@ -104,8 +107,10 @@ Double-click the blue **M** tray icon to edit assignments. Windows may put it
 in the tray overflow under the up-arrow.
 
 **Mapping pauses while the settings window is visible.** Save your changes,
-then hide the window to the tray to activate them. X/Close and Minimize hide
-the settings window; use the tray menu's **Exit** to stop the app.
+then hide the window to the tray to activate them. **Hide to tray** and
+**Open safe test window** offer to save any edited assignments first. Cancel
+keeps the editor open. Closing or minimizing hides the window and continues
+using the last saved assignments. Use the tray menu's **Exit** to stop the app.
 
 Defaults leave ordinary mouse/wheel behavior unchanged and DirectLaunch
 buttons unassigned.
@@ -131,16 +136,26 @@ untouched. Other applications, such as Wireshark, may depend on USBPcap.
 
 - X-Mouse being detected pauses all assignments to avoid competing remappers.
   This app does not kill it or change its configuration.
-- Main-button/wheel suppression is only active when the trackball is the sole
-  mouse reported by Raw Input. Connecting another mouse/touchpad, or using
-  Remote Desktop, makes those controls pass through. DirectLaunch assignments
-  can still work.
-- Windows can also list unnamed virtual pointers. These no longer trigger
-  repeated "Read device name" errors, but still count as additional pointers
-  for safety. The status identifies this condition; DirectLaunch assignments
-  remain available while main buttons/wheel pass through.
-- Main-button actions pass through over the taskbar/tray and this app's own
-  interface, keeping settings accessible.
+- Full main-button and wheel remapping requires a local session with the
+  trackball as the only Raw Input mouse. DirectLaunch can still work with
+  other pointers present.
+- With exactly the 11-button Expert Mouse Pro and one unnamed two-button
+  mouse in a local session, both upper buttons support **Right** and
+  **LaunchApplication**. Over the desktop or a regular window, an app
+  assignment launches once per press. Lower buttons, the wheel and other
+  upper-button assignments pass through. The hook relies on reported button
+  counts because Windows does not identify the source of each click in the
+  hook. A driver that reports two buttons but also sends Back or Forward
+  events could trigger a right-click or launch the assigned app.
+- A named second mouse, unknown button counts on a second pointer, additional
+  devices or Remote Desktop keep main buttons and the wheel in pass-through
+  mode. The tray and safe test window show which restrictions apply.
+- On the primary and secondary Windows taskbars, upper buttons assigned to
+  **Right** can open context menus when the pointer checks above allow it.
+  The wheel and all other main-button assignments, including app launches,
+  pass through on the taskbar. All main-button and wheel mappings pass
+  through over the hidden-icons popup and the remapper's own windows and
+  menus, keeping settings accessible.
 - Release all controls and move the ball once if synchronization is pending.
 - Capture failures release mapped outputs, restore ordinary mouse actions,
   notify the user, and retry connection.
@@ -158,9 +173,32 @@ Assign a harmless shortcut such as `F13` to a DirectLaunch button and a mouse
 action to one upper main button. Save, then use **Open safe test window**.
 Settings hide so mapping can operate in the separate test window.
 
+For **Main - upper left** set to **MouseButton** → **Right**, click the event
+list to focus it, then press the upper-left button three times over the list.
+Expect one `Mouse DOWN Right` and one `Mouse UP Right` per press. The list
+displays events without opening a context menu. A `Hook` line showing
+`XButton1` with `suppressed=True` means the original Back event was blocked.
+If you see `Mouse DOWN XButton1`, Windows delivered the original Back button.
+Check the pointer safety message above the list and hover over the blue **M**
+for the current remapping status. If the tray reports **DirectLaunch only**,
+main buttons and the wheel are passing through. If it reports all mappings
+active and Back still comes through, use **Reconnect trackball** in the tray
+to refresh both USB capture and the mouse hook. Release the buttons and move
+the ball once before testing again.
+
 Check for one press/release, no original button event, and a correct release
 after a held drag. **Save test events and close** saves that test's events
 under `%LOCALAPPDATA%\ExpertMousePro\input-test-events.json`.
+
+The safe test window also lists Raw Input pointer IDs and button counts,
+including unnamed pointers, and counts packets while focused. `RAW` lines
+can include both original and generated events. A temporary mouse hook
+checks Back, Forward and Right over the focused event list. It passes events
+through and reports whether another hook suppressed them. `Mouse` lines show
+delivered clicks.
+The saved events include these diagnostics, but no cursor positions. Zero
+packets is inconclusive, and a silent unnamed pointer is not automatically
+safe to ignore. This test does not change the main-button safety check.
 
 ## Build from source
 

@@ -6,6 +6,7 @@ namespace ExpertMouse;
 internal static class Native
 {
     internal const uint DeviceName = 0x20000007;
+    internal const uint DeviceInfo = 0x2000000B;
     internal const uint PreparsedData = 0x20000005;
     internal const uint Input = 0x10000003;
     internal const int HidSuccess = 0x00110000;
@@ -15,6 +16,15 @@ internal static class Native
     {
         internal nint Handle;
         internal uint Type;
+    }
+
+    // RID_DEVICE_INFO reserves 24 bytes for its union, even for a mouse.
+    [StructLayout(LayoutKind.Explicit, Size = 32)]
+    internal struct MouseInfo
+    {
+        [FieldOffset(0)] internal uint Size;
+        [FieldOffset(4)] internal uint Type;
+        [FieldOffset(12)] internal uint ButtonCount;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -64,6 +74,10 @@ internal static class Native
     [DllImport("user32.dll", EntryPoint = "GetRawInputDeviceInfoW", SetLastError = true)]
     internal static extern uint GetRawInputDeviceInfo(
         nint device, uint command, nint data, ref uint size);
+
+    [DllImport("user32.dll", EntryPoint = "GetRawInputDeviceInfoW", SetLastError = true)]
+    internal static extern uint GetMouseInfo(
+        nint device, uint command, ref MouseInfo data, ref uint size);
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

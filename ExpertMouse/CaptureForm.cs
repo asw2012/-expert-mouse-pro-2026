@@ -175,44 +175,22 @@ internal sealed class CaptureForm : Form
 
     private void ReadPacket(nint rawInput)
     {
-        var headerSize = (uint)Marshal.SizeOf<Native.Header>();
-        uint size = 0;
-        DeviceSurvey.Check(Native.GetRawInputData(rawInput, Native.Input, 0, ref size, headerSize),
-            "Size Raw Input packet");
-        if (size < headerSize || size > 1024 * 1024)
-            throw new InvalidOperationException($"Invalid Raw Input packet size {size}.");
-        var buffer = Marshal.AllocHGlobal(checked((int)size));
-        try
+        var (header, bytes) = RawPacket.ReadInput(rawInput);
+        var now = DateTimeOffset.UtcNow;
+        if (!handles.Contains(header.Device) || active is null || now < started)
+            return;
+        if (now >= started.AddSeconds(5))
         {
-            var read = Native.GetRawInputData(rawInput, Native.Input, buffer, ref size, headerSize);
-            DeviceSurvey.Check(read, "Read Raw Input packet");
-            if (read < headerSize)
-                throw new InvalidOperationException("Truncated Raw Input header.");
-            var header = Marshal.PtrToStructure<Native.Header>(buffer);
-            var now = DateTimeOffset.UtcNow;
-            if (!handles.Contains(header.Device) || active is null || now < started)
-                return;
-            if (now >= started.AddSeconds(5))
-            {
-                FinishTest();
-                return;
-            }
-            if (header.Size != read)
-                throw new InvalidOperationException("Raw Input header and buffer sizes disagree.");
-            var bytes = new byte[read - headerSize];
-            Marshal.Copy(buffer + (int)headerSize, bytes, 0, bytes.Length);
-            var packet = RawPacket.Decode(header.Type, bytes);
-            if (packets.Count >= 10000)
-                throw new InvalidOperationException("Test exceeded 10,000 packets. Finish sooner and repeat it.");
-            packets.Add(packet);
-            if (packet.ButtonFlags != 0 || packet.RawButtons != 0 || packet.HidHex is not null)
-                log.AppendText($"  flags=0x{packet.ButtonFlags:X4} raw=0x{packet.RawButtons:X8} " +
-                    $"data={packet.ButtonData} xy=({packet.X},{packet.Y}) HID={packet.HidHex ?? "-"}\r\n");
+            FinishTest();
+            return;
         }
-        finally
-        {
-            Marshal.FreeHGlobal(buffer);
-        }
+        var packet = RawPacket.Decode(header.Type, bytes);
+        if (packets.Count >= 10000)
+            throw new InvalidOperationException("Test exceeded 10,000 packets. Finish sooner and repeat it.");
+        packets.Add(packet);
+        if (packet.ButtonFlags != 0 || packet.RawButtons != 0 || packet.HidHex is not null)
+            log.AppendText($"  flags=0x{packet.ButtonFlags:X4} raw=0x{packet.RawButtons:X8} " +
+                $"data={packet.ButtonData} xy=({packet.X},{packet.Y}) HID={packet.HidHex ?? "-"}\r\n");
     }
 
     private void UpdateStatus()

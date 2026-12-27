@@ -16,8 +16,7 @@ internal sealed class RemapperController : IAsyncDisposable
     private bool editing = true;
     private bool paused;
     private bool conflict;
-    private bool soleMouse;
-    private bool unnamedMouse;
+    private PointerPolicy pointers;
     private bool retrying;
     private bool disposed;
     private DateTimeOffset nextHealth;
@@ -26,7 +25,6 @@ internal sealed class RemapperController : IAsyncDisposable
     internal event Action<ControlId, bool>? ButtonActivity;
     internal string State { get; private set; } = "Starting...";
     internal bool Paused => paused;
-    internal bool Active => active;
 
     internal RemapperController(AppSettings settings)
     {
@@ -68,6 +66,8 @@ internal sealed class RemapperController : IAsyncDisposable
             failed = false;
             nextHealth = DateTimeOffset.MinValue;
             nextRetry = DateTimeOffset.UtcNow.AddSeconds(10);
+            if (!editing)
+                hook.RequestRefresh();
             Notice?.Invoke($"Connected to 047D:1002 ({targets[0].CaptureDevice}, address {targets[0].Address}).");
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or AggregateException or IOException)
@@ -83,11 +83,18 @@ internal sealed class RemapperController : IAsyncDisposable
 
     internal void SetEditing(bool value)
     {
+        if (editing == value)
+            return;
         editing = value;
         if (value)
         {
             active = false;
             ReleaseOutputs();
+        }
+        else
+        {
+            nextHealth = DateTimeOffset.MinValue;
+            hook.RequestRefresh();
         }
     }
     internal void SetPaused(bool value)
@@ -126,21 +133,18 @@ internal sealed class RemapperController : IAsyncDisposable
             if (now >= nextHealth)
             {
                 conflict = IsXMouseRunning();
-                var mousePaths = DeviceSurvey.MousePaths();
-                unnamedMouse = mousePaths.Any(path => path is null);
-                soleMouse = !SystemInformation.TerminalServerSession &&
-                    DeviceSurvey.IsSoleExpertMouse(mousePaths);
+                pointers = PointerPolicy.Current();
                 if (session is not null && !failed)
                     session.CheckHealth();
                 if (!active)
                     engine.ReleaseAll();
+                else if (pointers.Mode != PointerMode.Full)
+                    engine.ReleaseBlocked(pointers);
                 nextHealth = now.AddSeconds(1);
             }
             active = !failed && !editing && !paused && !conflict && session?.Ready == true && tracker.Synced;
             if (wasActive && !active)
                 engine.ReleaseAll();
-            if (!soleMouse)
-                engine.ReleaseAll(primaryOnly: true);
             if (session is not null)
                 while (session.TryTake(out var report))
                 {
@@ -160,13 +164,17 @@ internal sealed class RemapperController : IAsyncDisposable
                             engine.Down(control);
                     }
                 }
-            State = failed ? "Capture stopped - normal mouse actions restored; retrying..."
-                : conflict ? "Paused: exit X-Mouse Button Control (no uninstall needed)."
+            State = failed ? "Capture stopped - normal mouse actions restored. Retrying..."
+                : conflict ? "Paused - exit X-Mouse Button Control to resume."
+                : paused ? "Paused - uncheck Pause remapping in the tray menu."
+                : editing && pointers.BlockReason is not null ? $"Editing paused. Main buttons and wheel also blocked by {pointers.BlockReason}."
+                : editing && pointers.Mode == PointerMode.UpperButtonsOnly ?
+                    "Paused while editing. Hide to enable upper-button right-clicks, app launches and DirectLaunch."
                 : editing ? "Editing mappings - paused until you hide this window to the tray."
-                : paused ? "Paused - normal mouse actions pass through."
-                : !tracker.Synced ? "Release all buttons and move the ball once to synchronize."
-                : !soleMouse && unnamedMouse ? "DirectLaunch active; main buttons/wheel paused because Windows lists an unnamed pointer."
-                : !soleMouse ? "DirectLaunch active; main buttons/wheel paused because another pointer is present."
+                : !active ? "Release all buttons and move the ball once to synchronize."
+                : pointers.Mode == PointerMode.UpperButtonsOnly ?
+                    "Upper buttons support Right and app launch. DirectLaunch active. Lower buttons and wheel pass through."
+                : pointers.BlockReason is not null ? $"DirectLaunch only. Main buttons and wheel blocked by {pointers.BlockReason}."
                 : "Active - all configured mappings enabled.";
             if (failed && now >= nextRetry)
                 await Restart();

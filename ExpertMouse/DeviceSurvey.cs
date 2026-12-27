@@ -12,6 +12,7 @@ internal sealed record DeviceDescription(
     IReadOnlyList<Capability> Capabilities);
 
 internal sealed record ConnectedDevice(nint Handle, DeviceDescription Description);
+internal readonly record struct MouseDevice(nint Handle, string? Path, uint? ButtonCount);
 
 internal static class DeviceSurvey
 {
@@ -56,11 +57,26 @@ internal static class DeviceSurvey
         return result;
     }
 
-    internal static string?[] MousePaths() =>
-        Enumerate().Where(d => d.Type == 0).Select(d => GetName(d.Handle)).ToArray();
+    internal static MouseDevice[] MouseDevices() =>
+        Enumerate().Where(d => d.Type == 0)
+            .Select(d => new MouseDevice(d.Handle, GetName(d.Handle), GetButtonCount(d.Handle))).ToArray();
 
-    internal static bool IsSoleExpertMouse(IReadOnlyList<string?> paths) =>
-        paths.Count == 1 && IsTarget(paths[0]);
+    internal delegate uint MouseInfoReader(nint device, uint command, ref Native.MouseInfo data, ref uint size);
+
+    internal static uint? GetButtonCount(nint handle, MouseInfoReader? readInfo = null)
+    {
+        readInfo ??= Native.GetMouseInfo;
+        var expected = (uint)Marshal.SizeOf<Native.MouseInfo>();
+        var info = new Native.MouseInfo { Size = expected };
+        var size = expected;
+        var read = readInfo(handle, Native.DeviceInfo, ref info, ref size);
+        // Unknown capabilities must never qualify a second pointer for the exception.
+        return read == expected && size == expected && info.Size == expected && info.Type == 0 &&
+            info.ButtonCount > 0 ? info.ButtonCount : null;
+    }
+
+    internal static bool IsSoleExpertMouse(IReadOnlyList<MouseDevice> devices) =>
+        devices.Count == 1 && IsTarget(devices[0].Path);
 
     private static Native.DeviceList[] Enumerate()
     {

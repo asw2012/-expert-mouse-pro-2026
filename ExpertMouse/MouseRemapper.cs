@@ -4,31 +4,78 @@ using System.Collections.Concurrent;
 
 namespace ExpertMouse;
 
+// Ordered from least to most access so the hook can detect a loss of permission.
+internal enum PointerMode { Blocked, UpperButtonsOnly, Full }
+
+internal readonly record struct PointerPolicy(PointerMode Mode, string? BlockReason = null)
+{
+    internal static PointerPolicy Evaluate(IReadOnlyList<MouseDevice> devices, bool remote)
+    {
+        if (remote)
+            return new(PointerMode.Blocked, "Remote Desktop");
+        if (DeviceSurvey.IsSoleExpertMouse(devices))
+            return new(PointerMode.Full);
+
+        // The low-level hook has no device ID. Limit the exception to the observed pair
+        // and only the two X buttons that the other pointer does not advertise.
+        if (devices.Count == 2 && devices[0].Handle != 0 && devices[1].Handle != 0 &&
+            devices[0].Handle != devices[1].Handle &&
+            devices.Any(d => DeviceSurvey.IsTarget(d.Path) && d.ButtonCount == 11) &&
+            devices.Any(d => d.Path is null && d.ButtonCount == 2))
+            return new(PointerMode.UpperButtonsOnly);
+
+        if (devices.Any(d => d.Path is null))
+            return new(PointerMode.Blocked, "an unnamed pointer");
+        return new(PointerMode.Blocked, devices.Count > 1 ? "multiple pointers" : "no recognized trackball in Raw Input");
+    }
+
+    internal static PointerPolicy Current() =>
+        Evaluate(DeviceSurvey.MouseDevices(), SystemInformation.TerminalServerSession);
+
+    internal bool Allows(Binding binding, MouseArea area = MouseArea.Normal) => (Mode, area) switch
+    {
+        (PointerMode.Full, MouseArea.Normal) => binding.Action != MappingAction.PassThrough,
+        (PointerMode.UpperButtonsOnly, MouseArea.Normal) when binding.Action == MappingAction.LaunchApplication =>
+            binding.Control is ControlId.UpperLeft or ControlId.UpperRight,
+        (PointerMode.Full or PointerMode.UpperButtonsOnly, MouseArea.Taskbar) or
+        (PointerMode.UpperButtonsOnly, MouseArea.Normal) => binding is
+        {
+            Control: ControlId.UpperLeft or ControlId.UpperRight,
+            Action: MappingAction.MouseButton,
+            Value: nameof(OutputButton.Right)
+        },
+        _ => false
+    };
+}
+
 internal sealed class MousePolicy(MappingEngine engine, Action<Action>? dispatch = null)
 {
     private readonly Dictionary<ControlId, bool> decisions = [];
-    private bool solePointer = true;
+    private PointerMode previousMode;
     private void Execute(Action action)
     {
         if (dispatch is null) action();
         else dispatch(action);
     }
 
-    internal bool Process(int message, uint data, bool enabled, bool sole)
+    internal bool Process(int message, uint data, bool enabled, PointerPolicy pointers,
+        MouseArea area = MouseArea.Normal)
     {
-        if (!sole && solePointer)
+        if (pointers.Mode < previousMode)
         {
-            decisions.Clear();
-            Execute(() => engine.ReleaseAll(primaryOnly: true));
+            foreach (var buttonId in decisions.Keys.ToArray())
+                if (!pointers.Allows(engine.Get(buttonId)))
+                    decisions.Remove(buttonId);
+            Execute(() => engine.ReleaseBlocked(pointers));
         }
-        solePointer = sole;
+        previousMode = pointers.Mode;
         if (message == 0x020A)
         {
             var delta = unchecked((short)(data >> 16));
-            if (!enabled || !sole || delta == 0)
+            if (!enabled || delta == 0)
                 return false;
             var control = delta > 0 ? ControlId.WheelUp : ControlId.WheelDown;
-            if (engine.Get(control).Action == MappingAction.PassThrough)
+            if (!pointers.Allows(engine.Get(control), area))
                 return false;
             for (var i = 0; i < Math.Max(1, Math.Abs((int)delta) / 120); i++)
                 Execute(() => engine.Tap(control));
@@ -49,7 +96,8 @@ internal sealed class MousePolicy(MappingEngine engine, Action<Action>? dispatch
         }
         if (decisions.TryGetValue(button, out var existing))
             return existing;
-        var consume = enabled && sole && engine.Get(button).Action != MappingAction.PassThrough;
+        // Area restrictions apply at press time. A drag can end over a different window.
+        var consume = enabled && pointers.Allows(engine.Get(button), area);
         decisions.Add(button, consume);
         if (consume)
             Execute(() => engine.Down(button));
@@ -100,7 +148,7 @@ internal sealed class MouseRemapper : IDisposable
         started.Task.GetAwaiter().GetResult();
     }
 
-    private sealed class HookWindow(Action drain) : NativeWindow
+    private sealed class HookWindow(Action drain, Action refresh) : NativeWindow
     {
         internal void Create() => CreateHandle(new CreateParams { Parent = (nint)(-3) });
         protected override void WndProc(ref Message message)
@@ -109,20 +157,56 @@ internal sealed class MouseRemapper : IDisposable
                 Application.ExitThread();
             if (message.Msg == 0x8002)
                 drain();
+            if (message.Msg == 0x8003)
+                refresh();
             base.WndProc(ref message);
         }
     }
+    // Windows can silently remove a low-level hook after a timeout. Reinstall on its
+    // owning thread, keeping the policy so held buttons retain their down/up decisions.
+    internal void RequestRefresh()
+    {
+        if (!InputNative.PostMessageW(commandWindow, 0x8003, 0, 0))
+            fault(new Win32Exception(Marshal.GetLastWin32Error(), "Request mouse hook refresh"));
+    }
+
+    private void RemoveHook()
+    {
+        if (hook == 0)
+            return;
+        if (!InputNative.UnhookWindowsHookEx(hook))
+        {
+            const int InvalidHookHandle = 1404;
+            var error = Marshal.GetLastWin32Error();
+            if (error != InvalidHookHandle)
+                throw new Win32Exception(error, "Remove the mouse remapping hook");
+        }
+        hook = 0;
+    }
+
+    private void InstallHook()
+    {
+        RemoveHook();
+        hook = InputNative.SetWindowsHookExW(14, callback, 0, 0);
+        if (hook == 0)
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Install the mouse remapping hook");
+    }
+
+    private void RefreshHook()
+    {
+        try { InstallHook(); }
+        catch (Win32Exception ex) { fault(ex); }
+    }
+
     private void Run()
     {
         HookWindow? window = null;
         try
         {
-            window = new HookWindow(Drain);
+            window = new HookWindow(Drain, RefreshHook);
             window.Create();
             commandWindow = window.Handle;
-            hook = InputNative.SetWindowsHookExW(14, callback, 0, 0);
-            if (hook == 0)
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "Install the mouse remapping hook");
+            InstallHook();
             started.SetResult(window.Handle);
             Application.Run();
         }
@@ -133,8 +217,8 @@ internal sealed class MouseRemapper : IDisposable
         }
         finally
         {
-            if (hook != 0 && !InputNative.UnhookWindowsHookEx(hook))
-                fault(new Win32Exception(Marshal.GetLastWin32Error(), "Remove the mouse remapping hook"));
+            try { RemoveHook(); }
+            catch (Win32Exception ex) { fault(ex); }
             window?.DestroyHandle();
         }
     }
@@ -153,7 +237,7 @@ internal sealed class MouseRemapper : IDisposable
         if (!enabled())
         {
             pending.Clear();
-            try { engine.ReleaseAll(primaryOnly: true); }
+            try { engine.ReleaseBlocked(new(PointerMode.Blocked)); }
             catch (AggregateException ex) { fault(ex); }
             return;
         }
@@ -177,10 +261,10 @@ internal sealed class MouseRemapper : IDisposable
             return InputNative.CallNextHookEx(hook, code, message, pointer);
         try
         {
-            var sole = !SystemInformation.TerminalServerSession &&
-                DeviceSurvey.IsSoleExpertMouse(DeviceSurvey.MousePaths());
-            if (policy.Process((int)message, data.Data,
-                    enabled() && !InputNative.IsTaskbarOrApp(data.X, data.Y), sole))
+            var pointers = PointerPolicy.Current();
+            var active = enabled();
+            var area = active ? InputNative.AreaAt(data.X, data.Y) : MouseArea.Protected;
+            if (policy.Process((int)message, data.Data, active, pointers, area))
                 return 1;
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or AggregateException)

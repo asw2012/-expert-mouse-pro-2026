@@ -36,13 +36,61 @@ internal static class SelfTests
         Reject(() => RawPacket.Decode(2,
             new byte[] { 255, 255, 255, 255, 255, 255, 255, 255 }), "HID size multiplication overflow");
         Reject(() => RawPacket.Decode(1, mouse), "unexpected keyboard data");
-        var deviceChecks = RunDeviceNameChecks();
+        var rawChecks = RunRawInputChecks();
+        var deviceChecks = RunDeviceNameChecks() + RunMouseInfoChecks();
         var usbChecks = RunUsbChecks();
         var remapperChecks = RemapperTests.Run();
         var themeChecks = ThemeTests.Run();
-        Console.WriteLine($"PASS: {17 + deviceChecks + usbChecks + remapperChecks + themeChecks} tests " +
-            $"({deviceChecks} device name checks, {usbChecks} USB capture checks, " +
+        Console.WriteLine($"PASS: {17 + rawChecks + deviceChecks + usbChecks + remapperChecks + themeChecks} tests " +
+            $"({rawChecks} Raw Input read checks, {deviceChecks} device checks, {usbChecks} USB capture checks, " +
             $"{remapperChecks} remapper checks, {themeChecks} theme checks).");
+    }
+
+    private static int RunRawInputChecks()
+    {
+        uint packetSize = 48;
+        uint returnedSize = 48;
+        uint headerLength = 48;
+        var failRead = false;
+        var payload = new byte[24];
+        BinaryPrimitives.WriteUInt16LittleEndian(payload.AsSpan(4), 0x0040);
+        uint Read(nint input, uint command, nint data, ref uint size, uint headerSize)
+        {
+            Expect(input == 123 && command == Native.Input && headerSize == 24,
+                "Raw Input read arguments");
+            if (data == 0)
+            {
+                size = packetSize;
+                return 0;
+            }
+            if (failRead)
+            {
+                Marshal.SetLastPInvokeError(5);
+                return uint.MaxValue;
+            }
+            Marshal.StructureToPtr(new Native.Header { Type = 0, Size = headerLength, Device = 456 }, data, false);
+            Marshal.Copy(payload, 0, data + (int)headerSize, payload.Length);
+            return returnedSize;
+        }
+        var (header, bytes) = RawPacket.ReadInput(123, Read);
+        Expect(header.Device == 456 && bytes.SequenceEqual(payload) &&
+            RawPacket.Decode(header.Type, bytes).ButtonFlags == 0x0040,
+            "Raw Input preserves source identity and Back button payload");
+        packetSize = 1024 * 1024 + 1;
+        Reject(() => RawPacket.ReadInput(123, Read), "oversized Raw Input allocation");
+        packetSize = 48;
+        returnedSize = 23;
+        Reject(() => RawPacket.ReadInput(123, Read), "truncated Raw Input header read");
+        returnedSize = 48;
+        headerLength = 47;
+        Reject(() => RawPacket.ReadInput(123, Read), "inconsistent Raw Input header length");
+        headerLength = 48;
+        failRead = true;
+        var surfaced = false;
+        try { RawPacket.ReadInput(123, Read); }
+        catch (System.ComponentModel.Win32Exception ex) { surfaced = ex.NativeErrorCode == 5; }
+        Expect(surfaced, "Raw Input read failure retains the Windows error code");
+        return 5;
     }
 
     private static int RunDeviceNameChecks()
@@ -82,8 +130,9 @@ internal static class SelfTests
         Check(DeviceSurvey.GetName(123, ReadInfo) is null && reads == 0,
             "terminator-only device name is unnamed without a failing second query");
         Check(!DeviceSurvey.IsTarget(null), "unnamed device is not a target");
-        Check(!DeviceSurvey.IsSoleExpertMouse([null]), "unnamed mouse alone cannot enable suppression");
-        Check(!DeviceSurvey.IsSoleExpertMouse([path, null]), "unnamed second mouse still blocks suppression");
+        Check(!DeviceSurvey.IsSoleExpertMouse([new(1, null, 2)]), "unnamed mouse alone cannot enable suppression");
+        Check(!DeviceSurvey.IsSoleExpertMouse([new(1, path, 11), new(2, null, 2)]),
+            "unnamed second mouse still blocks full remapping");
         nameSize = (uint)path.Length + 1;
         Check(DeviceSurvey.GetName(123, ReadInfo) == path && reads == 1,
             "named device path is read intact");
@@ -109,6 +158,37 @@ internal static class SelfTests
             Check(surfaced, "real device name errors retain the Windows error code");
         }
         return checks;
+    }
+
+    private static int RunMouseInfoChecks()
+    {
+        uint result = 32, length = 32, type = 0, buttons = 2;
+        uint Read(nint handle, uint command, ref Native.MouseInfo info, ref uint size)
+        {
+            Expect(handle == 123 && command == 0x2000000B && size == 32 && info.Size == 32,
+                "RID_DEVICE_INFO query uses the full union size");
+            info.Type = type;
+            info.ButtonCount = buttons;
+            size = length;
+            return result;
+        }
+        Expect(Marshal.OffsetOf<Native.MouseInfo>(nameof(Native.MouseInfo.ButtonCount)) == 12,
+            "mouse button count offset");
+        Expect(DeviceSurvey.GetButtonCount(123, Read) == 2, "read a two-button pointer");
+        result = uint.MaxValue;
+        Expect(DeviceSurvey.GetButtonCount(123, Read) is null, "failed query gives no button count");
+        result = 12;
+        Expect(DeviceSurvey.GetButtonCount(123, Read) is null, "truncated info gives no button count");
+        result = 32;
+        length = 12;
+        Expect(DeviceSurvey.GetButtonCount(123, Read) is null, "mismatched length gives no button count");
+        length = 32;
+        type = 1;
+        Expect(DeviceSurvey.GetButtonCount(123, Read) is null, "reject non-mouse info");
+        type = 0;
+        buttons = 0;
+        Expect(DeviceSurvey.GetButtonCount(123, Read) is null, "zero button count is unknown");
+        return 7;
     }
 
     private static int RunUsbChecks()
