@@ -1,32 +1,43 @@
-Expert Mouse Pro 2026 0.1.1 - experimental Windows 11 x64 release
+Expert Mouse Pro 2026 0.1.2 - experimental Windows 11 x64 release
 
-Fixes:
-- Prevent repeated "Read device name" failures for unnamed Windows input devices.
-- Keep unnamed mice counted for safety and explain the main-button/wheel pause
-  in the status display; DirectLaunch assignments remain available.
-- Include Windows error codes and descriptions when device queries really fail.
-- Add regression checks for unnamed devices and device-query failures.
+## Changes in 0.1.2
 
-Download the Setup EXE below and double-click it to install.
+- Both upper buttons can right-click or launch an app when Windows detects
+  the 11-button trackball and one unnamed two-button pointer in a local session.
+- Upper buttons assigned to Right now open context menus on the primary and
+  secondary taskbars. App launches work over the desktop and regular windows.
+- The editor offers to save pending changes before hiding or opening the test
+  window. The tray shows which mappings are active.
+- The input test shows which pointers Windows detects and whether the original
+  Back or Forward click reached the test window.
+
+## Installation
+
+Download ExpertMousePro2026-Setup-0.1.2-win-x64.exe and double-click it to install.
 The .NET Desktop runtime is included.
 USBPcap, if missing, is downloaded from its official release only after consent.
 Its original installer then opens visibly so you can review and accept its
-driver and USBPcapCMD license screens; setup does not bypass those prompts.
+driver and USBPcapCMD license screens.
 A driver installation requires administrator access and a reboot.
 
-Features:
+## Features
+
 - Four main buttons, middle/wheel click, wheel scrolling and six DirectLaunch buttons.
 - Mouse actions, keyboard shortcuts and application assignments.
 - Blue M tray icon, dark theme, saved mappings and optional Start with Windows.
 - Pause, reconnect, and safe input-testing window.
 
-Important:
-- Supported device is USB 047D:1002; other Expert Mouse models are not verified.
-- This is an experimental, independent community project, not Kensington software.
+## Important
+
+- Tested with USB 047D:1002. Other Expert Mouse models are unverified.
+- This experimental community project is independent of Kensington.
 - USBPcap compatibility with every Windows 11/Secure Boot/HVCI configuration is not certified.
 - Never disable Windows security protections to install the driver.
 - Keep X-Mouse stopped while using the app.
-- Main/wheel remapping requires the trackball to be the sole pointer.
+- Full main-button and wheel remapping requires the trackball to be the only
+  pointer. With the two pointers described above, lower buttons and the wheel
+  keep their original actions.
+- Assign only trusted applications. They may inherit administrator privileges.
 - This unsigned community installer may show an unknown-publisher warning.
 - SHA256SUMS.txt lists the installer and original-source archive hashes.
 

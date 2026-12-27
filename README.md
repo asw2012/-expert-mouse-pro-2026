@@ -1,6 +1,6 @@
 # Expert Mouse Pro 2026
 
-[Download the latest Windows installer](https://github.com/asw2012/-expert-mouse-pro-2026/releases/latest)
+[Download the Windows 11 x64 installer (v0.1.2)](https://github.com/asw2012/-expert-mouse-pro-2026/releases/download/v0.1.2/ExpertMousePro2026-Setup-0.1.2-win-x64.exe) · [Release notes and checksums](https://github.com/asw2012/-expert-mouse-pro-2026/releases/tag/v0.1.2)
 
 A community Windows 11 tray remapper for the **Kensington Expert Mouse Pro**
 with four main buttons, a wheel click, and six DirectLaunch buttons.
